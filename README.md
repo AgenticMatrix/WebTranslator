@@ -2,7 +2,11 @@
 
 A Chrome extension that translates entire web pages using the **DeepSeek-chat** model. Offers fast concurrent translation, persistent caching, and instant switching between original and translated text.
 
-![Demo](icons/icon128.png)
+## Screenshots
+
+| Configuration Panel | Original English Page | Translated Chinese Page |
+|---|---|---|
+| ![Settings](figs/config.png) | ![Original](figs/ori_page.png) | ![Translated](figs/translated_zh.png) |
 
 ## Features
 
@@ -22,7 +26,7 @@ A Chrome extension that translates entire web pages using the **DeepSeek-chat** 
 1. Open Chrome and go to `chrome://extensions/`
 2. Enable **Developer mode** (toggle in top-right corner)
 3. Click **Load unpacked**
-4. Select the `WebTanslator` folder
+4. Select the `deepseek-translator` folder
 
 ### Configuration
 
@@ -60,6 +64,10 @@ deepseek-translator/
 │   ├── options.html       # Settings page
 │   ├── options.js         # Settings logic, API test
 │   └── options.css        # Settings page styles
+├── figs/                  # Screenshots
+│   ├── config.png
+│   ├── ori_page.png
+│   └── translated_zh.png
 └── icons/
     ├── icon16.png
     ├── icon48.png

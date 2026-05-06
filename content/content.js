@@ -1,6 +1,6 @@
 /**
  * DeepSeek 网页翻译 - Content Script
- * 提取页面文本 -> 一次性发送所有文本到 background -> 并发翻译 -> 应用到页面
+ * 提取页面文本 -> 合并成合理大小的批次 -> 并发翻译 -> 应用到页面
  */
 
 let isTranslating = false;
@@ -72,7 +72,6 @@ function extractTextNodes() {
         }
         const text = node.textContent.trim();
         if (text.length < 2) return NodeFilter.FILTER_REJECT;
-        // 跳过纯符号/数字
         if (/^[\d\s\W]+$/.test(text)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
@@ -84,6 +83,73 @@ function extractTextNodes() {
     nodes.push(walker.currentNode);
   }
   return nodes;
+}
+
+// ======================== 文本合并 ========================
+
+/**
+ * 将逐段文本合并成批次，每个批次默认最多 mergeSize 段，
+ * 但如果拼接后字符数超过 maxChars，则提前截断。
+ * 这样既保证了翻译效率（少请求），又不会超出模型上下文。
+ */
+function mergeTexts(texts, mergeSize, maxChars) {
+  if (!texts || texts.length === 0) return [];
+
+  const batches = [];       // [{texts: string[], merged: string}]
+  let currentBatch = [];
+  let currentLen = 0;
+
+  for (const t of texts) {
+    if (!t) {
+      currentBatch.push('');
+      continue;
+    }
+    // 如果当前批次已达 mergeSize 段，或者加上这一段就超过 maxChars，新开一批
+    if (currentBatch.length >= mergeSize ||
+        (currentLen + t.length > maxChars && currentBatch.length > 0)) {
+      batches.push({
+        texts: currentBatch,
+        merged: currentBatch.join('\n---\n')
+      });
+      currentBatch = [];
+      currentLen = 0;
+    }
+    currentBatch.push(t);
+    currentLen += t.length;
+  }
+
+  // 最后一批
+  if (currentBatch.length > 0) {
+    batches.push({
+      texts: currentBatch,
+      merged: currentBatch.join('\n---\n')
+    });
+  }
+
+  return batches;
+}
+
+/**
+ * 从翻译后的批次结果拆回文本数组
+ */
+function splitResults(batches, translations) {
+  const result = [];
+  const sep = '\n---\n';
+  for (let i = 0; i < batches.length; i++) {
+    const batch = batches[i];
+    const translated = translations[i] || '';
+    // 按分隔符拆分，返回的段数应等于 batch.texts.length
+    const parts = translated.split(sep);
+    // 如果切分段数不匹配，用原文兜底
+    for (let j = 0; j < batch.texts.length; j++) {
+      if (j < parts.length && parts[j].trim()) {
+        result.push(parts[j]);
+      } else {
+        result.push(batch.texts[j]); // 原文兜底
+      }
+    }
+  }
+  return result;
 }
 
 // ======================== 翻译流程 ========================
@@ -114,18 +180,26 @@ async function translatePage(targetLang, sourceLang) {
     originalTexts.set(node, node.textContent);
   });
 
-  showBanner(`正在翻译 (共 ${texts.length} 段)...`, 0);
-
-  // 重要：先获取 concurrency 配置
+  // 读取配置
   const config = await getConfig();
   const concurrency = config.concurrency || 6;
+  // 默认 100 段合并为一条，拼接后超过 10000 字符则提前截断
+  const mergeSize = config.mergeSize ?? 100;
+  const maxChars = config.maxMergeChars ?? 10000;
+
+  // 合并文本
+  const batches = mergeTexts(texts, mergeSize, maxChars);
+  const batchCount = batches.length;
+  const mergedTexts = batches.map(b => b.merged);
+
+  showBanner(`正在翻译 ${texts.length} 段 → ${batchCount} 批(并发${concurrency})...`, 0);
 
   try {
-    // 一次性发给 background，background 内部并发翻译
-    const translated = await new Promise((resolve) => {
+    // 一次性发给 background 并发翻译
+    const translatedBatches = await new Promise((resolve) => {
       chrome.runtime.sendMessage({
         action: 'translateAll',
-        texts,
+        texts: mergedTexts,
         targetLang,
         sourceLang,
         concurrency
@@ -133,10 +207,13 @@ async function translatePage(targetLang, sourceLang) {
         if (response && response.success) {
           resolve(response.data);
         } else {
-          resolve(texts); // 整个失败，返回原文
+          resolve(mergedTexts);
         }
       });
     });
+
+    // 拆回逐段结果
+    const translated = splitResults(batches, translatedBatches);
 
     // 应用到页面 DOM
     let applyCount = 0;
@@ -147,7 +224,7 @@ async function translatePage(targetLang, sourceLang) {
       }
     });
 
-    showBanner(`✅ 翻译完成: ${applyCount}/${texts.length} 段`);
+    showBanner(`✅ 翻译完成: ${applyCount}/${texts.length} 段 (${batchCount} 批)`);
     setTimeout(() => {
       if (isTranslating) {
         hideBanner();

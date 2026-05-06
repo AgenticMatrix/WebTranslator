@@ -10,7 +10,10 @@ const DEFAULTS = {
   targetLang: '中文',
   sourceLang: 'auto',
   model: 'deepseek-chat',
-  concurrency: 6  // 最大并发数
+  concurrency: 6,
+  mergeSize: 100,
+  maxMergeChars: 10000,
+  maxTextLength: 2000
 };
 
 // 初始化默认配置
@@ -55,10 +58,11 @@ async function translateOne(text, targetLang, sourceLang) {
   const systemPrompt = `你是一个专业的网页翻译助手。将以下内容${source}翻译成${targetLang}。
 
 要求：
-- 只翻译文本，不要修改代码/URL/标签等
+- 只翻译文本内容，不要修改代码、URL、标签、CSS 类名等
+- 如果一段内容看起来是代码（编程语言、命令行、配置、JSON、XML、SQL、纯数字/符号序列等），直接原样返回
 - 保持专业术语准确性
-- 翻译自然流畅
-- 直接返回结果，不要加任何解释`;
+- 翻译自然流畅，符合${targetLang}表达习惯
+- 直接返回翻译结果，不要加任何解释、注释或多余文字`;
 
   const response = await fetch(apiUrl, {
     method: 'POST',

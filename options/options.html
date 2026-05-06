@@ -66,7 +66,19 @@
       <div class="form-group">
         <label for="concurrency">并发请求数</label>
         <input type="number" id="concurrency" min="1" max="20" value="6" />
-        <p class="help-text">同时发起的 API 请求数量。值越大翻译越快，但可能触发 API 限流。建议 3-8。DeepSeek 免费账户建议设为 3-4。</p>
+        <p class="help-text">同时发起的 API 请求数量。值越大翻译越快，但可能触发 API 限流。建议 3-8。</p>
+      </div>
+
+      <div class="form-group">
+        <label for="mergeSize">每批合并段数</label>
+        <input type="number" id="mergeSize" min="1" max="500" value="100" />
+        <p class="help-text">将多少段文本合并为一次 API 请求。值越大请求越少，但单次上下文越大。默认 100。</p>
+      </div>
+
+      <div class="form-group">
+        <label for="maxMergeChars">每批最大字符数</label>
+        <input type="number" id="maxMergeChars" min="1000" max="50000" value="10000" />
+        <p class="help-text">合并后单次请求的字符数上限。超过此值即使段数没满也会另起一批。默认 10000。</p>
       </div>
 
       <div class="form-group">

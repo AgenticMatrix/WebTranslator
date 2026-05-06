@@ -6,7 +6,8 @@
 document.addEventListener('DOMContentLoaded', async () => {
   // 加载配置
   const config = await chrome.storage.sync.get([
-    'apiKey', 'apiUrl', 'model', 'targetLang', 'concurrency', 'maxTextLength'
+    'apiKey', 'apiUrl', 'model', 'targetLang', 'concurrency',
+    'mergeSize', 'maxMergeChars', 'maxTextLength'
   ]);
   
   document.getElementById('apiKey').value = config.apiKey || '';
@@ -14,6 +15,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('model').value = config.model || 'deepseek-chat';
   document.getElementById('targetLang').value = config.targetLang || '中文';
   document.getElementById('concurrency').value = config.concurrency ?? 6;
+  document.getElementById('mergeSize').value = config.mergeSize ?? 100;
+  document.getElementById('maxMergeChars').value = config.maxMergeChars ?? 10000;
   document.getElementById('maxTextLength').value = config.maxTextLength || 2000;
   
   // 切换 API Key 可见性
@@ -33,6 +36,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       model: 'deepseek-chat',
       targetLang: '中文',
       concurrency: 6,
+      mergeSize: 100,
+      maxMergeChars: 10000,
       maxTextLength: 2000
     });
     
@@ -41,6 +46,8 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('model').value = 'deepseek-chat';
     document.getElementById('targetLang').value = '中文';
     document.getElementById('concurrency').value = 6;
+    document.getElementById('mergeSize').value = 100;
+    document.getElementById('maxMergeChars').value = 10000;
     document.getElementById('maxTextLength').value = 2000;
     
     showSaveStatus('已恢复默认设置', 'success');
@@ -56,6 +63,8 @@ async function saveSettings() {
   const model = document.getElementById('model').value;
   const targetLang = document.getElementById('targetLang').value;
   const concurrency = parseInt(document.getElementById('concurrency').value) || 6;
+  const mergeSize = parseInt(document.getElementById('mergeSize').value) || 100;
+  const maxMergeChars = parseInt(document.getElementById('maxMergeChars').value) || 10000;
   const maxTextLength = parseInt(document.getElementById('maxTextLength').value) || 2000;
   
   if (!apiKey) {
@@ -74,6 +83,8 @@ async function saveSettings() {
     model,
     targetLang,
     concurrency,
+    mergeSize,
+    maxMergeChars,
     maxTextLength
   });
   

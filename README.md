@@ -22,7 +22,7 @@ A Chrome extension that translates entire web pages using the **DeepSeek-chat** 
 1. Open Chrome and go to `chrome://extensions/`
 2. Enable **Developer mode** (toggle in top-right corner)
 3. Click **Load unpacked**
-4. Select the `deepseek-translator` folder
+4. Select the `WebTanslator` folder
 
 ### Configuration
 

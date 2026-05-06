@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>DeepSeek 翻译 - 设置</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="options-container">
+    <div class="options-header">
+      <h1>🌐 DeepSeek 网页翻译</h1>
+      <p class="subtitle">配置 DeepSeek API 连接和翻译偏好</p>
+    </div>
+
+    <!-- API 配置 -->
+    <div class="card">
+      <h2>API 配置</h2>
+      
+      <div class="form-group">
+        <label for="apiKey">DeepSeek API Key</label>
+        <div class="input-with-action">
+          <input type="password" id="apiKey" placeholder="sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" />
+          <button class="btn-small" id="toggleApiKey">👁️</button>
+        </div>
+        <p class="help-text">
+          在 <a href="https://platform.deepseek.com/api_keys" target="_blank">DeepSeek 控制台</a> 获取你的 API Key
+        </p>
+      </div>
+
+      <div class="form-group">
+        <label for="apiUrl">API 地址</label>
+        <input type="text" id="apiUrl" value="https://api.deepseek.com/v1/chat/completions" />
+        <p class="help-text">一般保持默认即可。如果使用代理或镜像，可以修改此地址。</p>
+      </div>
+
+      <div class="form-group">
+        <label for="model">模型</label>
+        <select id="model">
+          <option value="deepseek-chat">deepseek-chat</option>
+          <option value="deepseek-reasoner">deepseek-reasoner</option>
+        </select>
+        <p class="help-text">deepseek-chat 适合翻译任务</p>
+      </div>
+    </div>
+
+    <!-- 翻译设置 -->
+    <div class="card">
+      <h2>翻译设置</h2>
+
+      <div class="form-group">
+        <label for="targetLang">默认目标语言</label>
+        <select id="targetLang">
+          <option value="中文">中文</option>
+          <option value="英文">英文</option>
+          <option value="日文">日文</option>
+          <option value="韩文">韩文</option>
+          <option value="法文">法文</option>
+          <option value="德文">德文</option>
+          <option value="西班牙文">西班牙文</option>
+          <option value="俄文">俄文</option>
+          <option value="葡萄牙文">葡萄牙文</option>
+          <option value="阿拉伯文">阿拉伯文</option>
+        </select>
+      </div>
+
+      <div class="form-group">
+        <label for="concurrency">并发请求数</label>
+        <input type="number" id="concurrency" min="1" max="20" value="6" />
+        <p class="help-text">同时发起的 API 请求数量。值越大翻译越快，但可能触发 API 限流。建议 3-8。DeepSeek 免费账户建议设为 3-4。</p>
+      </div>
+
+      <div class="form-group">
+        <label for="maxTextLength">单段最大字符数</label>
+        <input type="number" id="maxTextLength" min="500" max="8000" value="2000" />
+        <p class="help-text">每段文本超过此长度会截断。值越大需要翻译的段数越少，但单次请求内容越多。</p>
+      </div>
+    </div>
+
+    <!-- 测试连接 -->
+    <div class="card">
+      <h2>测试连接</h2>
+      <div class="form-group">
+        <button class="btn" id="testBtn">测试 API 连接</button>
+        <div class="test-result" id="testResult"></div>
+      </div>
+    </div>
+
+    <!-- 操作按钮 -->
+    <div class="actions">
+      <button class="btn btn-primary" id="saveBtn">保存设置</button>
+      <button class="btn btn-secondary" id="resetBtn">恢复默认</button>
+    </div>
+
+    <div class="save-status" id="saveStatus"></div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>

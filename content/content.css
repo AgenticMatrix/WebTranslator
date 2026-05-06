@@ -1,0 +1,87 @@
+/* DeepSeek 翻译 - Content Script 样式 */
+
+/* 翻译状态提示条 */
+#deepseek-translator-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2147483647;
+  background: linear-gradient(135deg, #4F6EF7, #7C5CFC);
+  color: white;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans SC', sans-serif;
+  font-size: 13px;
+  padding: 0;
+  transform: translateY(-100%);
+  transition: transform 0.3s ease;
+  box-shadow: 0 2px 12px rgba(79, 110, 247, 0.3);
+}
+
+#deepseek-translator-banner.visible {
+  transform: translateY(0);
+}
+
+.ds-banner-content {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  max-width: 800px;
+  margin: 0 auto;
+}
+
+.ds-banner-icon {
+  font-size: 18px;
+  flex-shrink: 0;
+}
+
+.ds-banner-text {
+  flex: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ds-banner-progress {
+  width: 100px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.ds-progress-bar {
+  height: 100%;
+  background: white;
+  border-radius: 3px;
+  transition: width 0.3s ease;
+  width: 0%;
+}
+
+.ds-banner-close {
+  background: rgba(255, 255, 255, 0.15);
+  border: none;
+  color: white;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background 0.2s;
+}
+
+.ds-banner-close:hover {
+  background: rgba(255, 255, 255, 0.25);
+}
+
+/* 翻译高亮（调试用） */
+.ds-translate-highlight {
+  outline: 1px dashed rgba(79, 110, 247, 0.3) !important;
+  outline-offset: 1px;
+}

@@ -79,6 +79,9 @@ Rules:
 - If a segment looks like code (programming language, command line, config, JSON, XML, SQL, pure numbers/symbols, etc.), return it AS-IS without translation.
 - Preserve technical terms accurately.
 - Translation should be natural and fluent in ${targetEn}.
+- The input may contain multiple segments separated by: <!-- DEEPLSEEK_TRANSLATOR_SEGMENT_BOUNDARY -->
+- You MUST keep this separator EXACTLY as-is between segments in your output.
+- Translate each segment independently.
 - Return ONLY the translated text. No explanations, notes, or extra words.`;
 
   const response = await fetch(apiUrl, {

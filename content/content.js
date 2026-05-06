@@ -104,6 +104,8 @@ function mergeTexts(texts, mergeSize, maxChars) {
   const batches = [];
   let currentBatch = [];
   let currentLen = 0;
+  // 使用极不可能出现在正常文本中的分隔符
+  const sep = '\n<!-- DEEPLSEEK_TRANSLATOR_SEGMENT_BOUNDARY -->\n';
 
   for (const t of texts) {
     if (!t) {
@@ -114,7 +116,7 @@ function mergeTexts(texts, mergeSize, maxChars) {
         (currentLen + t.length > maxChars && currentBatch.length > 0)) {
       batches.push({
         texts: currentBatch,
-        merged: currentBatch.join('\n---\n')
+        merged: currentBatch.join(sep)
       });
       currentBatch = [];
       currentLen = 0;
@@ -126,7 +128,7 @@ function mergeTexts(texts, mergeSize, maxChars) {
   if (currentBatch.length > 0) {
     batches.push({
       texts: currentBatch,
-      merged: currentBatch.join('\n---\n')
+      merged: currentBatch.join(sep)
     });
   }
 
@@ -135,14 +137,15 @@ function mergeTexts(texts, mergeSize, maxChars) {
 
 function splitResults(batches, translations) {
   const result = [];
-  const sep = '\n---\n';
+  const sep = '\n<!-- DEEPLSEEK_TRANSLATOR_SEGMENT_BOUNDARY -->\n';
   for (let i = 0; i < batches.length; i++) {
     const batch = batches[i];
     const translated = translations[i] || '';
     const parts = translated.split(sep);
+
     for (let j = 0; j < batch.texts.length; j++) {
-      if (j < parts.length && parts[j].trim()) {
-        result.push(parts[j]);
+      if (j < parts.length && parts[j].trim().length > 0) {
+        result.push(parts[j].trim());
       } else {
         result.push(batch.texts[j]);
       }

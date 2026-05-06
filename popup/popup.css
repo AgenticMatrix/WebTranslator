@@ -187,6 +187,33 @@ body {
   font-size: 16px;
 }
 
+/* 原文/译文切换行 */
+.toggle-row {
+  display: flex;
+  gap: 6px;
+}
+
+.btn-toggle {
+  flex: 1;
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
+  border: 1.5px solid var(--border);
+  font-size: 12px;
+  padding: 8px 10px;
+}
+
+.btn-toggle:hover {
+  background: var(--border);
+  color: var(--text);
+}
+
+.btn-toggle.active {
+  background: var(--primary-light);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 600;
+}
+
 /* 状态 */
 .status {
   display: flex;

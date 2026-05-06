@@ -1,12 +1,19 @@
 /**
  * DeepSeek 网页翻译 - Content Script
- * 提取页面文本 -> 合并成合理大小的批次 -> 并发翻译 -> 应用到页面
+ * 提取页面文本 -> 合并成批次 -> 并发翻译 -> 缓存 -> 应用到页面
  */
 
 let isTranslating = false;
-let translationMode = false;
-let originalTexts = new Map();
+let showingTranslation = false;
+let originalTexts = new Map();       // node -> 原文
+let translationCache = null;         // { identifiers: [...], translations: [...] } 内存缓存
 let translationBanner = null;
+let pageKey = '';                    // 当前页面的缓存 key
+
+// 当前页面的缓存 key（URL + 语言组合）
+function getPageKey(targetLang, sourceLang) {
+  return `trans:${location.origin}${location.pathname}:${targetLang}:${sourceLang}`;
+}
 
 // ======================== Banner UI ========================
 
@@ -31,14 +38,18 @@ function createBanner() {
 function showBanner(text, progress = 0) {
   createBanner();
   translationBanner.classList.add('visible');
-  document.getElementById('ds-banner-text').textContent = text;
-  document.getElementById('ds-progress-bar').style.width = `${progress}%`;
+  const el = document.getElementById('ds-banner-text');
+  if (el) el.textContent = text;
+  const bar = document.getElementById('ds-progress-bar');
+  if (bar) bar.style.width = `${progress}%`;
 }
 
 function updateBannerProgress(completed, total) {
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-  document.getElementById('ds-banner-text').textContent = `翻译中... ${completed}/${total}`;
-  document.getElementById('ds-progress-bar').style.width = `${pct}%`;
+  const el = document.getElementById('ds-banner-text');
+  if (el) el.textContent = `翻译中... ${completed}/${total}`;
+  const bar = document.getElementById('ds-progress-bar');
+  if (bar) bar.style.width = `${pct}%`;
 }
 
 function hideBanner() {
@@ -87,15 +98,10 @@ function extractTextNodes() {
 
 // ======================== 文本合并 ========================
 
-/**
- * 将逐段文本合并成批次，每个批次默认最多 mergeSize 段，
- * 但如果拼接后字符数超过 maxChars，则提前截断。
- * 这样既保证了翻译效率（少请求），又不会超出模型上下文。
- */
 function mergeTexts(texts, mergeSize, maxChars) {
   if (!texts || texts.length === 0) return [];
 
-  const batches = [];       // [{texts: string[], merged: string}]
+  const batches = [];
   let currentBatch = [];
   let currentLen = 0;
 
@@ -104,7 +110,6 @@ function mergeTexts(texts, mergeSize, maxChars) {
       currentBatch.push('');
       continue;
     }
-    // 如果当前批次已达 mergeSize 段，或者加上这一段就超过 maxChars，新开一批
     if (currentBatch.length >= mergeSize ||
         (currentLen + t.length > maxChars && currentBatch.length > 0)) {
       batches.push({
@@ -118,7 +123,6 @@ function mergeTexts(texts, mergeSize, maxChars) {
     currentLen += t.length;
   }
 
-  // 最后一批
   if (currentBatch.length > 0) {
     batches.push({
       texts: currentBatch,
@@ -129,35 +133,206 @@ function mergeTexts(texts, mergeSize, maxChars) {
   return batches;
 }
 
-/**
- * 从翻译后的批次结果拆回文本数组
- */
 function splitResults(batches, translations) {
   const result = [];
   const sep = '\n---\n';
   for (let i = 0; i < batches.length; i++) {
     const batch = batches[i];
     const translated = translations[i] || '';
-    // 按分隔符拆分，返回的段数应等于 batch.texts.length
     const parts = translated.split(sep);
-    // 如果切分段数不匹配，用原文兜底
     for (let j = 0; j < batch.texts.length; j++) {
       if (j < parts.length && parts[j].trim()) {
         result.push(parts[j]);
       } else {
-        result.push(batch.texts[j]); // 原文兜底
+        result.push(batch.texts[j]);
       }
     }
   }
   return result;
 }
 
+// ======================== 节点标识（用于缓存匹配）==================
+
+function buildNodeIdentifiers(nodes) {
+  return nodes.map(node => {
+    const parent = node.parentElement;
+    if (!parent) return '';
+    const xpath = getXPath(parent);
+    const siblings = Array.from(parent.childNodes).filter(n => n.nodeType === Node.TEXT_NODE);
+    const idx = siblings.indexOf(node);
+    return `${xpath}:text:${idx}`;
+  });
+}
+
+function getXPath(el) {
+  if (!el || el === document.body) return '/html/body';
+  let path = '';
+  let current = el;
+  while (current && current !== document.body) {
+    let idx = 1;
+    let sibling = current.previousElementSibling;
+    while (sibling) {
+      if (sibling.tagName === current.tagName) idx++;
+      sibling = sibling.previousElementSibling;
+    }
+    const tag = current.tagName.toLowerCase();
+    path = `/${tag}[${idx}]` + path;
+    current = current.parentElement;
+  }
+  return '/html/body' + path;
+}
+
+// ======================== 缓存系统 ========================
+
+/** 保存翻译结果——同时写入内存缓存和 session storage */
+async function saveToCache(pKey, textNodes, translations, targetLang, sourceLang) {
+  const identifiers = buildNodeIdentifiers(textNodes);
+  
+  // 写入内存缓存（优先使用，零延迟）
+  translationCache = { identifiers, translations };
+  pageKey = pKey;
+
+  // 异步写入 session storage（用于刷新恢复）
+  try {
+    const chunkSize = 200;
+    const chunks = [];
+    for (let i = 0; i < identifiers.length; i += chunkSize) {
+      chunks.push({
+        identifiers: identifiers.slice(i, i + chunkSize),
+        translations: translations.slice(i, i + chunkSize)
+      });
+    }
+
+    const meta = {
+      total: identifiers.length,
+      chunkCount: chunks.length,
+      targetLang,
+      sourceLang,
+      timestamp: Date.now(),
+      url: location.href
+    };
+    await chrome.storage.session.set({ [`${pKey}_meta`]: meta });
+
+    for (let c = 0; c < chunks.length; c++) {
+      await chrome.storage.session.set({ [`${pKey}_chunk_${c}`]: chunks[c] });
+    }
+  } catch (e) {
+    console.warn('storage 缓存写入失败:', e.message);
+  }
+}
+
+/** 从内存缓存读取翻译（匹配当前 DOM 节点） */
+function getTranslationFromMemory(textNodes) {
+  if (!translationCache) return null;
+  const { identifiers: cachedIds, translations } = translationCache;
+  if (!cachedIds || !translations) return null;
+
+  const currentIds = buildNodeIdentifiers(textNodes);
+  const map = new Map();
+  for (let i = 0; i < cachedIds.length; i++) {
+    map.set(cachedIds[i], translations[i]);
+  }
+  const matched = currentIds.map(id => map.get(id) || null);
+  return matched;
+}
+
+/** 从 session storage 读取缓存（页面刷新后使用） */
+async function loadFromStorage(pKey, textNodes) {
+  try {
+    const metaResult = await chrome.storage.session.get(`${pKey}_meta`);
+    const meta = metaResult[`${pKey}_meta`];
+    if (!meta) return null;
+
+    const total = meta.total;
+    const chunkCount = meta.chunkCount;
+
+    const chunkKeys = [];
+    for (let c = 0; c < chunkCount; c++) {
+      chunkKeys.push(`${pKey}_chunk_${c}`);
+    }
+    const chunkResults = await chrome.storage.session.get(chunkKeys);
+
+    const identifiers = [];
+    const translations = [];
+    for (let c = 0; c < chunkCount; c++) {
+      const chunk = chunkResults[`${pKey}_chunk_${c}`];
+      if (!chunk) return null;
+      identifiers.push(...chunk.identifiers);
+      translations.push(...chunk.translations);
+    }
+
+    if (identifiers.length !== total || translations.length !== total) return null;
+
+    // 写入内存缓存，下次直接走内存
+    translationCache = { identifiers, translations };
+
+    const currentIds = buildNodeIdentifiers(textNodes);
+    const map = new Map();
+    for (let i = 0; i < identifiers.length; i++) {
+      map.set(identifiers[i], translations[i]);
+    }
+    return currentIds.map(id => map.get(id) || null);
+  } catch (e) {
+    return null;
+  }
+}
+
+async function clearPageCache(pKey) {
+  try {
+    const metaResult = await chrome.storage.session.get(`${pKey}_meta`);
+    const meta = metaResult[`${pKey}_meta`];
+    const keysToRemove = [`${pKey}_meta`];
+    if (meta && meta.chunkCount) {
+      for (let c = 0; c < meta.chunkCount; c++) {
+        keysToRemove.push(`${pKey}_chunk_${c}`);
+      }
+    }
+    await chrome.storage.session.remove(keysToRemove);
+  } catch (e) {}
+  translationCache = null;
+}
+
 // ======================== 翻译流程 ========================
+
+/** 从缓存恢复译文——优先内存，其次 storage */
+async function applyCachedTranslation(pKey, targetLang, sourceLang) {
+  const textNodes = extractTextNodes();
+  if (textNodes.length === 0) return false;
+
+  // 1. 先查内存缓存
+  let cached = getTranslationFromMemory(textNodes);
+
+  // 2. 内存没有，查 storage
+  if (!cached || !cached.every(t => t !== null)) {
+    cached = await loadFromStorage(pKey, textNodes);
+  }
+
+  if (!cached || !cached.every(t => t !== null)) return false;
+
+  // 保存原文（如果还没保存）
+  if (originalTexts.size === 0) {
+    textNodes.forEach(node => {
+      originalTexts.set(node, node.textContent);
+    });
+  }
+
+  let applyCount = 0;
+  textNodes.forEach((node, i) => {
+    if (cached[i] && node.parentElement) {
+      node.textContent = cached[i];
+      applyCount++;
+    }
+  });
+
+  showingTranslation = true;
+  showBanner(`🌐 已切换为译文 (${applyCount} 段)`);
+  setTimeout(hideBanner, 2000);
+  return true;
+}
 
 async function translatePage(targetLang, sourceLang) {
   if (isTranslating) return;
   isTranslating = true;
-  translationMode = true;
 
   showBanner('正在提取页面内容...');
 
@@ -176,18 +351,39 @@ async function translatePage(targetLang, sourceLang) {
   }
 
   // 保存原文
-  textNodes.forEach((node, i) => {
+  originalTexts.clear();
+  textNodes.forEach(node => {
     originalTexts.set(node, node.textContent);
   });
 
-  // 读取配置
   const config = await getConfig();
   const concurrency = config.concurrency || 6;
-  // 默认 100 段合并为一条，拼接后超过 10000 字符则提前截断
   const mergeSize = config.mergeSize ?? 100;
   const maxChars = config.maxMergeChars ?? 10000;
+  const pKey = getPageKey(targetLang, sourceLang);
 
-  // 合并文本
+  // 检查缓存（优先内存，其次 storage）
+  let cached = getTranslationFromMemory(textNodes);
+  if (!cached || !cached.every(t => t !== null)) {
+    cached = await loadFromStorage(pKey, textNodes);
+  }
+
+  if (cached && cached.every(t => t !== null)) {
+    let applyCount = 0;
+    textNodes.forEach((node, i) => {
+      if (cached[i] && node.parentElement) {
+        node.textContent = cached[i];
+        applyCount++;
+      }
+    });
+    showingTranslation = true;
+    isTranslating = false;
+    showBanner(`✅ 从缓存恢复: ${applyCount}/${texts.length} 段`);
+    setTimeout(hideBanner, 2500);
+    return true;
+  }
+
+  // 无缓存，开始翻译
   const batches = mergeTexts(texts, mergeSize, maxChars);
   const batchCount = batches.length;
   const mergedTexts = batches.map(b => b.merged);
@@ -195,7 +391,6 @@ async function translatePage(targetLang, sourceLang) {
   showBanner(`正在翻译 ${texts.length} 段 → ${batchCount} 批(并发${concurrency})...`, 0);
 
   try {
-    // 一次性发给 background 并发翻译
     const translatedBatches = await new Promise((resolve) => {
       chrome.runtime.sendMessage({
         action: 'translateAll',
@@ -212,8 +407,10 @@ async function translatePage(targetLang, sourceLang) {
       });
     });
 
-    // 拆回逐段结果
     const translated = splitResults(batches, translatedBatches);
+
+    // 写入缓存（内存 + storage）
+    saveToCache(pKey, textNodes, translated, targetLang, sourceLang);
 
     // 应用到页面 DOM
     let applyCount = 0;
@@ -224,6 +421,7 @@ async function translatePage(targetLang, sourceLang) {
       }
     });
 
+    showingTranslation = true;
     showBanner(`✅ 翻译完成: ${applyCount}/${texts.length} 段 (${batchCount} 批)`);
     setTimeout(() => {
       if (isTranslating) {
@@ -248,10 +446,56 @@ function restoreOriginal() {
       node.textContent = text;
     }
   }
-  translationMode = false;
+  showingTranslation = false;
   showBanner('已恢复原文');
   setTimeout(hideBanner, 2000);
 }
+
+// ======================== 页面初始化 / 缓存恢复 ========================
+
+async function autoRestoreFromCache() {
+  const textNodes = extractTextNodes();
+  if (textNodes.length === 0) return false;
+
+  const config = await getConfig();
+  if (!config.apiKey) return false;
+
+  const targetLang = config.targetLang || '中文';
+  const sourceLang = config.sourceLang || 'auto';
+  const pKey = getPageKey(targetLang, sourceLang);
+  pageKey = pKey;
+
+  // 先看看内存缓存（页面加载时通常没有，但以防万一）
+  let cached = getTranslationFromMemory(textNodes);
+  if (!cached || !cached.every(t => t !== null)) {
+    cached = await loadFromStorage(pKey, textNodes);
+  }
+
+  if (!cached || !cached.every(t => t !== null)) return false;
+
+  // 保存原文
+  originalTexts.clear();
+  textNodes.forEach(node => {
+    originalTexts.set(node, node.textContent);
+  });
+
+  let applyCount = 0;
+  textNodes.forEach((node, i) => {
+    if (cached[i] && node.parentElement) {
+      node.textContent = cached[i];
+      applyCount++;
+    }
+  });
+
+  showingTranslation = true;
+  console.log(`DeepSeek Translator: 从缓存恢复 ${applyCount}/${textNodes.length} 段`);
+  return true;
+}
+
+// 页面加载时自动恢复
+(async () => {
+  await autoRestoreFromCache();
+})();
 
 // ======================== 工具函数 ========================
 
@@ -278,8 +522,33 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       sendResponse({ success: true });
       break;
 
+    case 'showTranslation':
+      (async () => {
+        const targetLang = request.targetLang || (await getConfig()).targetLang || '中文';
+        const sourceLang = request.sourceLang || (await getConfig()).sourceLang || 'auto';
+        const pKey = getPageKey(targetLang, sourceLang);
+        pageKey = pKey;
+        const ok = await applyCachedTranslation(pKey, targetLang, sourceLang);
+        if (!ok) {
+          // 缓存没命中（理论上不应该，因为翻译时已经缓存了），走翻译
+          const result = await translatePage(targetLang, sourceLang);
+          sendResponse({ success: result });
+        } else {
+          sendResponse({ success: true });
+        }
+      })();
+      return true;
+
     case 'translateProgress':
       updateBannerProgress(request.completed, request.total);
+      break;
+
+    case 'getState':
+      sendResponse({
+        isTranslating,
+        showingTranslation,
+        cachedCount: originalTexts.size
+      });
       break;
 
     case 'isTranslating':

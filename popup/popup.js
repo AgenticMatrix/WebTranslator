@@ -1,5 +1,6 @@
 /**
  * DeepSeek 网页翻译 - Popup Script
+ * 支持翻译缓存和原文/译文自由切换
  */
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -7,43 +8,74 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 async function initPopup() {
-  // 优先绑定事件监听器
   bindEventListeners();
 
   // 加载配置
   const config = await getConfig();
-  
+
   // 设置语言选择
   const sourceLangEl = document.getElementById('sourceLang');
   const targetLangEl = document.getElementById('targetLang');
   if (sourceLangEl) sourceLangEl.value = config.sourceLang || 'auto';
   if (targetLangEl) targetLangEl.value = config.targetLang || '中文';
-  
+
   // 检查 API Key 状态
   updateApiStatus(config.apiKey);
-  
-  // 获取当前标签页并检查翻译状态
+
+  // 获取当前标签页，同步状态（缓存信息、是否显示译文）
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab) {
-      try {
-        const response = await chrome.tabs.sendMessage(tab.id, { action: 'isTranslating' });
-        if (response && response.isTranslating) {
-          updateStatus('翻译进行中...', true);
-          const btn = document.getElementById('translateBtn');
-          if (btn) btn.disabled = true;
-        }
-      } catch (e) {
-        // content script 可能还没加载
-      }
+      await syncPopupState(tab);
     }
   } catch (e) {
-    // 忽略标签页查询错误
+    // 忽略
+  }
+}
+
+/** 从 content script 获取当前状态，更新 UI */
+async function syncPopupState(tab) {
+  try {
+    const response = await chrome.tabs.sendMessage(tab.id, { action: 'getState' });
+    if (!response) return;
+
+    const { isTranslating, showingTranslation, cachedCount } = response;
+    const translateBtn = document.getElementById('translateBtn');
+    const toggleRow = document.getElementById('toggleRow');
+    const showTransBtn = document.getElementById('showTransBtn');
+    const showOrigBtn = document.getElementById('showOrigBtn');
+
+    if (isTranslating) {
+      if (translateBtn) translateBtn.disabled = true;
+      updateStatus('翻译进行中...', true);
+      return;
+    }
+
+    // 有缓存 / 已显示译文 → 显示切换行
+    if (cachedCount > 0 || showingTranslation) {
+      if (toggleRow) toggleRow.style.display = 'flex';
+      if (translateBtn) translateBtn.style.display = 'none';
+
+      if (showingTranslation) {
+        if (showTransBtn) showTransBtn.classList.add('active');
+        if (showOrigBtn) showOrigBtn.classList.remove('active');
+        updateStatus(`✅ 翻译已缓存 (${cachedCount} 段)`, false);
+      } else {
+        if (showTransBtn) showTransBtn.classList.remove('active');
+        if (showOrigBtn) showOrigBtn.classList.add('active');
+        updateStatus(`📄 显示原文 (缓存 ${cachedCount} 段)`, false);
+      }
+    } else {
+      if (toggleRow) toggleRow.style.display = 'none';
+      if (translateBtn) translateBtn.style.display = 'flex';
+    }
+  } catch (e) {
+    // content script 可能还没加载
   }
 }
 
 function bindEventListeners() {
-  // 设置按钮 -> 打开选项页面
+  // 设置按钮
   const settingsBtn = document.getElementById('settingsBtn');
   if (settingsBtn) {
     settingsBtn.addEventListener('click', () => {
@@ -57,10 +89,16 @@ function bindEventListeners() {
     translateBtn.addEventListener('click', handleTranslate);
   }
 
-  // 恢复原文按钮
-  const restoreBtn = document.getElementById('restoreBtn');
-  if (restoreBtn) {
-    restoreBtn.addEventListener('click', handleRestore);
+  // 显示译文按钮
+  const showTransBtn = document.getElementById('showTransBtn');
+  if (showTransBtn) {
+    showTransBtn.addEventListener('click', handleShowTranslation);
+  }
+
+  // 显示原文按钮
+  const showOrigBtn = document.getElementById('showOrigBtn');
+  if (showOrigBtn) {
+    showOrigBtn.addEventListener('click', handleShowOriginal);
   }
 
   // 交换语言
@@ -88,45 +126,41 @@ async function handleTranslate() {
   const targetLang = document.getElementById('targetLang').value;
   const sourceLang = document.getElementById('sourceLang').value;
   const translateBtn = document.getElementById('translateBtn');
-  const restoreBtn = document.getElementById('restoreBtn');
-  
+
   // 检查 API Key
   const cfg = await getConfig();
   if (!cfg.apiKey) {
     updateStatus('❌ 请先在设置中配置 API Key', false);
     return;
   }
-  
+
   if (translateBtn) translateBtn.disabled = true;
-  if (restoreBtn) restoreBtn.disabled = true;
   updateStatus('⏳ 翻译中...', true);
-  
-  // 获取当前标签页
-  let tab;
-  try {
-    [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  } catch (e) {
+
+  const tab = await getActiveTab();
+  if (!tab) {
     updateStatus('❌ 无法获取当前标签页', false);
     if (translateBtn) translateBtn.disabled = false;
     return;
   }
-  
+
   try {
     const response = await chrome.tabs.sendMessage(tab.id, {
       action: 'translatePage',
       targetLang,
       sourceLang
     });
-    
+
     if (response && response.success) {
-      updateStatus('✅ 翻译完成', false);
-      if (restoreBtn) restoreBtn.disabled = false;
+      updateStatus('✅ 翻译完成，已缓存', false);
+      // 延迟一下等 content script 完成 DOM 更新，然后同步状态
+      setTimeout(() => syncPopupState(tab), 100);
     } else {
       updateStatus('❌ 翻译失败', false);
       if (translateBtn) translateBtn.disabled = false;
     }
   } catch (err) {
-    // 尝试重新注入 content script
+    // 尝试注入 content script
     try {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
@@ -136,7 +170,7 @@ async function handleTranslate() {
         target: { tabId: tab.id },
         files: ['content/content.css']
       });
-      
+
       setTimeout(async () => {
         try {
           const response = await chrome.tabs.sendMessage(tab.id, {
@@ -145,8 +179,8 @@ async function handleTranslate() {
             sourceLang
           });
           if (response && response.success) {
-            updateStatus('✅ 翻译完成', false);
-            if (restoreBtn) restoreBtn.disabled = false;
+            updateStatus('✅ 翻译完成，已缓存', false);
+            setTimeout(() => syncPopupState(tab), 100);
           } else {
             updateStatus('❌ 翻译失败', false);
             if (translateBtn) translateBtn.disabled = false;
@@ -163,50 +197,69 @@ async function handleTranslate() {
   }
 }
 
-async function handleRestore() {
-  const translateBtn = document.getElementById('translateBtn');
-  const restoreBtn = document.getElementById('restoreBtn');
-  
+async function handleShowTranslation() {
+  const tab = await getActiveTab();
+  if (!tab) return;
+
   try {
-    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-    if (!tab) {
-      updateStatus('❌ 无法获取当前标签页', false);
-      return;
-    }
-    await chrome.tabs.sendMessage(tab.id, { action: 'restoreOriginal' });
-    updateStatus('↩️ 已恢复原文', false);
-    if (translateBtn) translateBtn.disabled = false;
-    if (restoreBtn) restoreBtn.disabled = true;
+    // 带上语言参数，确保缓存 key 和翻译时一致
+    await chrome.tabs.sendMessage(tab.id, {
+      action: 'showTranslation',
+      targetLang: document.getElementById('targetLang').value,
+      sourceLang: document.getElementById('sourceLang').value
+    });
+    updateStatus('🌐 已切换为译文', false);
+    setTimeout(() => syncPopupState(tab), 100);
   } catch (err) {
-    updateStatus('❌ 恢复失败: ' + err.message, false);
+    updateStatus('❌ 切换失败: ' + err.message, false);
   }
 }
 
-function handleSwapLang() {
+async function handleShowOriginal() {
+  const tab = await getActiveTab();
+  if (!tab) return;
+
+  try {
+    await chrome.tabs.sendMessage(tab.id, { action: 'restoreOriginal' });
+    updateStatus('📄 显示原文', false);
+    setTimeout(() => syncPopupState(tab), 100);
+  } catch (err) {
+    updateStatus('❌ 切换失败: ' + err.message, false);
+  }
+}
+
+async function handleSwapLang() {
   const source = document.getElementById('sourceLang');
   const target = document.getElementById('targetLang');
   if (!source || !target) return;
-  
+
   const tmp = source.value;
   source.value = target.value;
   target.value = tmp;
-  
+
   chrome.storage.sync.set({
     sourceLang: source.value,
     targetLang: target.value
   });
 }
 
+// ======================== 工具函数 ========================
+
 function getConfig() {
   return new Promise((resolve) => {
     chrome.runtime.sendMessage({ action: 'getConfig' }, (response) => {
-      if (response && response.success) {
-        resolve(response.data);
-      } else {
-        resolve({});
-      }
+      resolve(response?.success ? response.data : {});
     });
   });
+}
+
+async function getActiveTab() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    return tab;
+  } catch (e) {
+    return null;
+  }
 }
 
 function updateStatus(text, showProgress) {
@@ -220,7 +273,7 @@ function updateApiStatus(apiKey) {
   const dot = document.getElementById('apiDot');
   const text = document.getElementById('apiStatusText');
   if (!dot || !text) return;
-  
+
   if (apiKey && apiKey.length > 0) {
     dot.className = 'api-dot connected';
     const masked = apiKey.substring(0, 8) + '...' + apiKey.substring(apiKey.length - 4);

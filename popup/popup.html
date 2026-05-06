@@ -61,10 +61,16 @@
         <span class="btn-icon">🌍</span>
         翻译整个页面
       </button>
-      <button class="btn btn-secondary" id="restoreBtn" disabled>
-        <span class="btn-icon">↩️</span>
-        恢复原文
-      </button>
+      <div class="toggle-row" id="toggleRow" style="display:none;">
+        <button class="btn btn-toggle active" id="showTransBtn">
+          <span class="btn-icon">🌐</span>
+          译文
+        </button>
+        <button class="btn btn-toggle" id="showOrigBtn">
+          <span class="btn-icon">📄</span>
+          原文
+        </button>
+      </div>
     </div>
 
     <!-- 状态信息 -->

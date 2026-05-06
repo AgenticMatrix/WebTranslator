@@ -104,8 +104,6 @@ function mergeTexts(texts, mergeSize, maxChars) {
   const batches = [];
   let currentBatch = [];
   let currentLen = 0;
-  // 使用极不可能出现在正常文本中的分隔符
-  const sep = '\n<!-- DEEPLSEEK_TRANSLATOR_SEGMENT_BOUNDARY -->\n';
 
   for (const t of texts) {
     if (!t) {
@@ -116,7 +114,7 @@ function mergeTexts(texts, mergeSize, maxChars) {
         (currentLen + t.length > maxChars && currentBatch.length > 0)) {
       batches.push({
         texts: currentBatch,
-        merged: currentBatch.join(sep)
+        merged: currentBatch.map((t, i) => `[SEGMENT_START ${i}]\n${t}\n[SEGMENT_END ${i}]`).join('\n')
       });
       currentBatch = [];
       currentLen = 0;
@@ -128,7 +126,7 @@ function mergeTexts(texts, mergeSize, maxChars) {
   if (currentBatch.length > 0) {
     batches.push({
       texts: currentBatch,
-      merged: currentBatch.join(sep)
+      merged: currentBatch.map((t, i) => `[SEGMENT_START ${i}]\n${t}\n[SEGMENT_END ${i}]`).join('\n')
     });
   }
 
@@ -137,15 +135,25 @@ function mergeTexts(texts, mergeSize, maxChars) {
 
 function splitResults(batches, translations) {
   const result = [];
-  const sep = '\n<!-- DEEPLSEEK_TRANSLATOR_SEGMENT_BOUNDARY -->\n';
+  // 用正则提取每个 [SEGMENT_START n] ... [SEGMENT_END n] 块的内容
+  const pattern = /\[SEGMENT_START (\d+)\]\n([\s\S]*?)\n\[SEGMENT_END \1\]/g;
+
   for (let i = 0; i < batches.length; i++) {
     const batch = batches[i];
     const translated = translations[i] || '';
-    const parts = translated.split(sep);
+
+    // 按序号提取
+    const segments = new Map();
+    let match;
+    while ((match = pattern.exec(translated)) !== null) {
+      const idx = parseInt(match[1]);
+      const content = match[2].trim();
+      segments.set(idx, content);
+    }
 
     for (let j = 0; j < batch.texts.length; j++) {
-      if (j < parts.length && parts[j].trim().length > 0) {
-        result.push(parts[j].trim());
+      if (segments.has(j) && segments.get(j).length > 0) {
+        result.push(segments.get(j));
       } else {
         result.push(batch.texts[j]);
       }
@@ -395,7 +403,7 @@ async function translatePage(targetLang, sourceLang) {
   const batchCount = batches.length;
   const mergedTexts = batches.map(b => b.merged);
 
-  showBanner(`正在翻译 ${nonEmptyTexts.length} 段 → ${batchCount} 批(并发${concurrency})...`, 0);
+  showBanner(`正在翻译 ${nonEmptyTexts.length} 段 → ${batchCount} 批(并发${concurrency}) [${sourceLang}→${targetLang}]`, 0);
 
   try {
     const translatedBatches = await new Promise((resolve) => {

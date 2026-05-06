@@ -343,17 +343,17 @@ async function translatePage(targetLang, sourceLang) {
     return;
   }
 
-  const texts = textNodes.map(node => node.textContent.trim()).filter(t => t.length > 0);
+  const texts = textNodes.map(node => node.textContent.trim());
   if (texts.length === 0) {
     hideBanner();
     isTranslating = false;
     return;
   }
 
-  // 保存原文
+  // 保存原文（保持与 textNodes 一一对应）
   originalTexts.clear();
-  textNodes.forEach(node => {
-    originalTexts.set(node, node.textContent);
+  textNodes.forEach((node, i) => {
+    originalTexts.set(node, texts[i]);
   });
 
   const config = await getConfig();
@@ -371,7 +371,7 @@ async function translatePage(targetLang, sourceLang) {
   if (cached && cached.every(t => t !== null)) {
     let applyCount = 0;
     textNodes.forEach((node, i) => {
-      if (cached[i] && node.parentElement) {
+      if (cached[i] !== null && cached[i] !== undefined && node.parentElement) {
         node.textContent = cached[i];
         applyCount++;
       }
@@ -384,11 +384,15 @@ async function translatePage(targetLang, sourceLang) {
   }
 
   // 无缓存，开始翻译
-  const batches = mergeTexts(texts, mergeSize, maxChars);
+  // 只翻译有实际内容的文本（空文本直接保留）
+  const nonEmptyIndices = texts.map((t, i) => t.length > 0 ? i : -1).filter(i => i >= 0);
+  const nonEmptyTexts = nonEmptyIndices.map(i => texts[i]);
+
+  const batches = mergeTexts(nonEmptyTexts, mergeSize, maxChars);
   const batchCount = batches.length;
   const mergedTexts = batches.map(b => b.merged);
 
-  showBanner(`正在翻译 ${texts.length} 段 → ${batchCount} 批(并发${concurrency})...`, 0);
+  showBanner(`正在翻译 ${nonEmptyTexts.length} 段 → ${batchCount} 批(并发${concurrency})...`, 0);
 
   try {
     const translatedBatches = await new Promise((resolve) => {
@@ -407,15 +411,26 @@ async function translatePage(targetLang, sourceLang) {
       });
     });
 
-    const translated = splitResults(batches, translatedBatches);
+    const translatedNonEmpty = splitResults(batches, translatedBatches);
 
-    // 写入缓存（内存 + storage）
+    // 把翻译结果映射回完整数组（空文本位置保留原文）
+    const translated = new Array(texts.length);
+    for (let i = 0; i < texts.length; i++) {
+      if (texts[i].length === 0) {
+        translated[i] = ''; // 空文本保持空
+      }
+    }
+    for (let k = 0; k < nonEmptyIndices.length; k++) {
+      translated[nonEmptyIndices[k]] = translatedNonEmpty[k] || texts[nonEmptyIndices[k]];
+    }
+
+    // 写入缓存（内存 + storage）——用完整的 textNodes 数组
     saveToCache(pKey, textNodes, translated, targetLang, sourceLang);
 
     // 应用到页面 DOM
     let applyCount = 0;
     textNodes.forEach((node, i) => {
-      if (translated[i] && node.parentElement) {
+      if (translated[i] !== null && translated[i] !== undefined && node.parentElement) {
         node.textContent = translated[i];
         applyCount++;
       }

@@ -83,7 +83,10 @@ function extractTextNodes() {
         }
         const text = node.textContent.trim();
         if (text.length < 2) return NodeFilter.FILTER_REJECT;
-        if (/^[\d\s\W]+$/.test(text)) return NodeFilter.FILTER_REJECT;
+        // 检查文本是否包含任何实际内容（字母、数字、中文、日文、韩文等）
+        // 不要用 \W，因为它会匹配中文日文等非拉丁字符
+        // 如果文本只包含空白、标点、符号，则跳过
+        if (/^[\s\d\p{P}\p{S}]+$/u.test(text)) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     }
